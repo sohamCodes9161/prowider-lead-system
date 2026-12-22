@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { io } from 'socket.io-client';
@@ -10,16 +10,43 @@ const SERVICES = ['Service 1', 'Service 2', 'Service 3'];
 export function Nav() {
   const path = usePathname();
   const links = [['/request-service', 'Request'], ['/dashboard', 'Dashboard'], ['/test-tools', 'Test tools']];
-  return (<header className="sticky top-0 z-10 border-b border-slate-200 bg-white/90 backdrop-blur">
-    <div className="mx-auto flex max-w-6xl flex-col items-center gap-2 px-4 py-3 sm:flex-row sm:justify-between">
-      <Link href="/request-service" className="text-xl font-extrabold tracking-tight text-blue-700">Prowider</Link>
-      <nav className="flex w-full gap-1 rounded-xl bg-slate-100 p-1 sm:w-auto">{links.map(([href, name]) => (
-        <Link key={href} href={href} aria-current={path === href ? 'page' : undefined}
-          className={`flex-1 whitespace-nowrap rounded-lg px-4 py-2 text-center text-sm font-semibold ${path === href ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-600'}`}>{name}</Link>))}
-      </nav>
-    </div>
-  </header>);
+  const active = links.findIndex(([h]) => h === path);
+  const [dark, setDark] = useState(false);
+  const apply = (d) => { setDark(d); document.documentElement.dataset.theme = d ? 'dark' : 'light'; };
+  useEffect(() => {
+    let saved; try { saved = localStorage.getItem('theme'); } catch {}
+    apply(saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches);
+  }, []);
+  const toggle = () => { apply(!dark); try { localStorage.setItem('theme', dark ? 'light' : 'dark'); } catch {} };
+  return (<header className="top"><div className="bar">
+    <Link href="/request-service" className="brand"><i />Prowider</Link>
+    <button className="theme" onClick={toggle} aria-label="Switch colour theme">{dark ? '☀️' : '🌙'}</button>
+    <nav className="tabs">
+      {active >= 0 && <span className="pill" style={{ transform: `translateX(${active * 100}%)` }} />}
+      {links.map(([href, name]) => <Link key={href} href={href} aria-current={path === href ? 'page' : undefined}>{name}</Link>)}
+    </nav>
+  </div></header>);
 }
+
+function useCount(value) {
+  const [shown, set] = useState(0), from = useRef(0);
+  useEffect(() => {
+    const start = from.current, t0 = performance.now(); let frame;
+    const tick = (t) => {
+      const k = Math.min(1, (t - t0) / 700), v = Math.round(start + (value - start) * (1 - (1 - k) ** 3));
+      from.current = v; set(v); if (k < 1) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [value]);
+  return shown;
+}
+
+const glow = (e) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  e.currentTarget.style.setProperty('--x', `${e.clientX - r.left}px`);
+  e.currentTarget.style.setProperty('--y', `${e.clientY - r.top}px`);
+};
 
 async function api(path, body, key, method) {
   const r = await fetch(API + path, {
@@ -45,60 +72,74 @@ export function RequestForm() {
     } catch (err) { setMsg(err.message); }
     setBusy(false);
   }
-  return (<div className="grid items-start gap-8 lg:grid-cols-[2fr_3fr]">
-    <div className="rounded-2xl bg-[#1b1f3b] p-6 text-white sm:p-8">
-      <h1 className="text-3xl font-extrabold leading-tight tracking-tight sm:text-4xl">Tell us what you need</h1>
-      <p className="mt-3 text-slate-300">One enquiry reaches three providers for your service.</p>
-      <ol className="mt-8 hidden space-y-4 lg:block">{['Send your enquiry', 'We match you with three providers', 'They receive your details'].map((t, i) => (
-        <li key={t} className="flex items-center gap-3"><span className="grid h-8 w-8 place-items-center rounded-full bg-blue-600 text-sm font-bold">{i + 1}</span>{t}</li>))}
-      </ol>
+  return (<div className="page hero">
+    <div className="intro">
+      <h1>One request.<br />Three providers.</h1>
+      <p>Tell us what you need and we send it straight to the right people.</p>
+      <svg className="route" viewBox="0 0 320 180" aria-hidden="true">
+        {[30, 90, 150].map((y, i) => (<g key={y}>
+          <path id={`r${i}`} d={`M50 90 C150 90 150 ${y} 270 ${y}`} />
+          <circle r="5" className="dot"><animateMotion dur="2.4s" begin={`${i * 0.4}s`} repeatCount="indefinite"><mpath href={`#r${i}`} /></animateMotion></circle>
+          <circle cx="282" cy={y} r="16" className="node" /></g>))}
+        <circle cx="42" cy="90" r="24" className="source" />
+      </svg>
     </div>
-    <form onSubmit={submit} className="panel grid gap-4 sm:grid-cols-2">
-      <label className="label">Name<input {...bind('customerName')} maxLength={100} autoComplete="name" /></label>
-      <label className="label">Mobile number<input {...bind('mobileNumber')} inputMode="numeric" pattern="\d{10}" title="10 digits" maxLength={10} placeholder="10 digits" /></label>
-      <label className="label">City<input {...bind('city')} maxLength={100} /></label>
-      <label className="label">Service type<select {...bind('serviceType')}>
-        <option value="" disabled>Select a service</option>{SERVICES.map((s) => <option key={s}>{s}</option>)}</select></label>
-      <label className="label sm:col-span-2">What do you need?<textarea {...bind('description')} rows={4} maxLength={2000} /></label>
-      <button className="btn py-3 sm:col-span-2" disabled={busy}>{busy ? 'Sending…' : 'Send enquiry'}</button>
-      {msg && <p role="status" className="rounded-xl bg-blue-50 p-3 text-sm font-semibold text-blue-900 sm:col-span-2">{msg}</p>}
+    <form onSubmit={submit} className="card form" onMouseMove={glow}>
+      <label>Name<input {...bind('customerName')} maxLength={100} autoComplete="name" /></label>
+      <label>Mobile number<input {...bind('mobileNumber')} inputMode="numeric" pattern="\d{10}" title="10 digits" maxLength={10} placeholder="10 digits" /></label>
+      <label className="wide">City<input {...bind('city')} maxLength={100} /></label>
+      <fieldset className="wide"><legend>Service type</legend><div className="choices">{SERVICES.map((v) => (
+        <label key={v}><input type="radio" name="serviceType" value={v} required checked={form.serviceType === v} onChange={(e) => setForm({ ...form, serviceType: e.target.value })} /><span>{v}</span></label>))}</div></fieldset>
+      <label className="wide">What do you need?<textarea {...bind('description')} rows={4} maxLength={2000} /></label>
+      <button className="btn wide" disabled={busy}>{busy ? 'Sending…' : 'Send enquiry'}</button>
+      {msg && <p role="status" className="toast">{msg}</p>}
     </form>
   </div>);
 }
 
-function ProviderCard({ p, search, service }) {
-  const [page, setPage] = useState(1);
+function ProviderCard({ p, search, service, i }) {
+  const [page, setPage] = useState(1), [flash, setFlash] = useState(false), seen = useRef(p.totalLeads);
   useEffect(() => setPage(1), [search, service]);
+  useEffect(() => {
+    if (p.totalLeads <= seen.current) return;
+    seen.current = p.totalLeads; setFlash(true);
+    const t = setTimeout(() => setFlash(false), 1600);
+    return () => clearTimeout(t);
+  }, [p.totalLeads]);
+  const left = useCount(p.remaining);
   const q = search.toLowerCase();
   const leads = p.leads.filter((l) => (!service || l.serviceType === service) &&
     [l.customerName, l.mobileNumber, l.city, l.description].join(' ').toLowerCase().includes(q));
   const pages = Math.max(1, Math.ceil(leads.length / 3)), current = Math.min(page, pages);
-  return (<section className="panel min-w-0">
-    <div className="flex items-start justify-between gap-2">
-      <div><h2 className="text-lg font-extrabold">{p.name}</h2>
-        <p className="text-sm text-slate-500">{p.services.join(', ')}</p></div>
-      <span className={`tag ${p.subscriptionActive ? '!bg-emerald-100 !text-emerald-800' : ''}`}>{!p.isActive ? 'Inactive' : p.subscriptionActive ? 'Subscribed' : 'Not subscribed'}</span>
+  const tone = p.remaining === 0 ? '#f43f5e' : p.remaining <= 3 ? '#f59e0b' : 'var(--accent)';
+  return (<section className={`card lift ${flash ? 'flash' : ''}`} style={{ '--i': i }} onMouseMove={glow}>
+    <div className="head">
+      <svg className="gauge" viewBox="0 0 64 64" role="img" aria-label={`${p.remaining} of ${p.monthlyQuota} leads left`}>
+        <circle cx="32" cy="32" r="26" />
+        <circle cx="32" cy="32" r="26" style={{ stroke: tone, strokeDasharray: 163.4, strokeDashoffset: 163.4 * (1 - p.remaining / p.monthlyQuota) }} />
+        <text x="32" y="38">{left}</text>
+      </svg>
+      <div><h2>{p.name}</h2><small>{p.services.join(', ')}</small></div>
     </div>
-    <p className="mt-4 flex items-baseline gap-2"><b className="text-4xl font-extrabold">{p.remaining}</b><span className="text-sm text-slate-500">of {p.monthlyQuota} leads left</span></p>
-    <div className="mt-2 flex gap-1" aria-hidden="true">{Array.from({ length: p.monthlyQuota }, (_, i) => (
-      <span key={i} className={`h-2.5 flex-1 rounded-full ${i < p.monthlyQuota - p.remaining ? (p.remaining === 0 ? 'bg-rose-500' : p.remaining <= 3 ? 'bg-amber-500' : 'bg-blue-600') : 'bg-slate-200'}`} />))}
-    </div>
-    <p className="mb-3 mt-2 text-xs text-slate-500">{p.totalLeads} leads received in total</p>
-    <div className="space-y-2">{leads.slice((current - 1) * 3, current * 3).map((l) => (
-      <article key={l._id} className="rounded-xl bg-slate-50 p-3 text-sm">
-        <div className="flex justify-between gap-2"><b className="min-w-0 break-words">{l.customerName}</b><span className="tag shrink-0 bg-white">{l.serviceType}</span></div>
-        <p className="text-slate-600">{l.mobileNumber}, {l.city}</p>
-        <p className="mt-1 break-words">{l.description}</p>
-        <time className="mt-1 block text-xs text-slate-400">{new Date(l.assignedAt).toLocaleString()}</time>
+    <p className="meta"><span className={`tag ${p.subscriptionActive ? 'ok' : ''}`}>{!p.isActive ? 'Inactive' : p.subscriptionActive ? 'Subscribed' : 'Not subscribed'}</span>
+      <small>{p.remaining} of {p.monthlyQuota} left, {p.totalLeads} received</small></p>
+    <div className="slide" key={current}>{leads.slice((current - 1) * 3, current * 3).map((l) => (
+      <article key={l._id}>
+        <div className="row"><b>{l.customerName}</b><span className="tag">{l.serviceType}</span></div>
+        <small>{l.mobileNumber}, {l.city}</small><p>{l.description}</p>
+        <small>{new Date(l.assignedAt).toLocaleString()}</small>
       </article>))}
     </div>
-    {!leads.length && <p className="rounded-xl border border-dashed p-4 text-center text-sm text-slate-500">No matching leads.</p>}
-    {pages > 1 && <div className="mt-3 flex items-center justify-between text-sm">
-      <button className="btn-soft" disabled={current === 1} onClick={() => setPage(current - 1)}>Previous</button>
-      {current} of {pages}
-      <button className="btn-soft" disabled={current === pages} onClick={() => setPage(current + 1)}>Next</button>
-    </div>}
+    {!leads.length && <p className="empty">No matching leads yet.</p>}
+    {pages > 1 && <div className="row pager">
+      <button className="soft" disabled={current === 1} onClick={() => setPage(current - 1)}>Previous</button>
+      <small>{current} of {pages}</small>
+      <button className="soft" disabled={current === pages} onClick={() => setPage(current + 1)}>Next</button></div>}
   </section>);
+}
+
+function Stat({ name, value }) {
+  return <div className="card lift stat" onMouseMove={glow}><b>{useCount(value)}</b><small>{name}</small></div>;
 }
 
 export function Dashboard() {
@@ -113,27 +154,24 @@ export function Dashboard() {
     load();
     return () => { clearTimeout(timer); socket.disconnect(); };
   }, [load]);
-  const sum = (k) => data ? data.reduce((n, p) => n + p[k], 0) : '–';
-  return (<div className="space-y-5">
-    <h1 className="title">Provider dashboard</h1>
-    <div className="grid grid-cols-3 gap-2 sm:gap-4">{[['Providers', data?.length ?? '–'], ['Total assignments', sum('totalLeads')], ['Slots left', sum('remaining')]].map(([name, v]) => (
-      <div key={name} className="panel !p-3 sm:!p-5"><p className="text-2xl font-extrabold sm:text-3xl">{v}</p><p className="text-xs text-slate-500 sm:text-sm">{name}</p></div>))}
+  const sum = (k) => (data || []).reduce((n, p) => n + p[k], 0);
+  return (<div className="page stack">
+    <div className="row"><h1>Provider dashboard</h1><span className="live">Live updates</span></div>
+    <div className="stats"><Stat name="Providers" value={data?.length || 0} /><Stat name="Assignments" value={sum('totalLeads')} /><Stat name="Slots left" value={sum('remaining')} /></div>
+    <div className="filters">
+      <input aria-label="Search leads" placeholder="Search name, mobile, city or description" value={search} onChange={(e) => setSearch(e.target.value)} />
+      <div className="chips">{['', ...SERVICES].map((v) => <button key={v} aria-pressed={service === v} onClick={() => setService(v)}>{v || 'All'}</button>)}</div>
     </div>
-    <div className="flex flex-col gap-2 sm:flex-row">
-      <input className="field !mt-0 flex-1" aria-label="Search leads" placeholder="Search name, mobile, city or description" value={search} onChange={(e) => setSearch(e.target.value)} />
-      <select className="field !mt-0 sm:!w-48" aria-label="Filter by service" value={service} onChange={(e) => setService(e.target.value)}>
-        <option value="">All services</option>{SERVICES.map((s) => <option key={s}>{s}</option>)}</select>
-    </div>
-    {error && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-rose-800">{error}</p>}
-    {!data && !error && <p className="text-slate-500">Loading…</p>}
-    <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">{data?.map((p) => <ProviderCard key={p._id} p={p} search={search} service={service} />)}</div>
+    {error && <p role="alert" className="card">{error}</p>}
+    <div className="grid3">{data ? data.map((p, i) => <ProviderCard key={p._id} i={i} p={p} search={search} service={service} />)
+      : !error && [0, 1, 2].map((n) => <div key={n} className="card skeleton" />)}</div>
   </div>);
 }
 
 export function TestTools() {
   const [key, setKey] = useState(''), [provider, setProvider] = useState(1), [simFail, setSimFail] = useState(false);
   const [logs, setLogs] = useState([]), [busy, setBusy] = useState(false), [lastEvent, setLastEvent] = useState('');
-  const log = (title, data) => setLogs((l) => [`${new Date().toLocaleTimeString()} ${title}\n${JSON.stringify(data, null, 2)}`, ...l]);
+  const log = (title, data, ok = true) => setLogs((l) => [{ id: Math.random(), title, ok, time: new Date().toLocaleTimeString(), body: JSON.stringify(data, null, 2) }, ...l]);
   const lead = () => ({
     customerName: 'Test Customer', city: 'Pune', description: 'Generated test lead',
     mobileNumber: '9' + String(Math.floor(Math.random() * 1e9)).padStart(9, '0'),
@@ -169,29 +207,29 @@ export function TestTools() {
   ];
   async function run(name, fn) {
     setBusy(true);
-    try { log(name, await fn()); } catch (e) { log(`${name} failed`, e.message); }
+    try { log(name, await fn()); } catch (e) { log(name, e.message, false); }
     setBusy(false);
   }
   const groups = [['Create leads', 0, 3], ['Payments and webhooks', 3, 7], ['Checks and recovery', 7, 12]];
-  return (<div className="space-y-5">
-    <h1 className="title">Test tools</h1>
-    <div className="panel grid gap-4 sm:grid-cols-2">
-      <label className="label">Test admin key<input type="password" className="field" value={key} onChange={(e) => setKey(e.target.value)} /></label>
-      <label className="label">Provider for payment<select className="field" value={provider} onChange={(e) => setProvider(Number(e.target.value))}>
+  return (<div className="page stack">
+    <h1>Test tools</h1>
+    <div className="card form">
+      <label>Test admin key<input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="Required to enable the buttons" /></label>
+      <label>Provider for payment<select value={provider} onChange={(e) => setProvider(Number(e.target.value))}>
         {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <option key={n} value={n}>Provider {n}</option>)}</select></label>
-      <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" className="h-4 w-4 accent-blue-700" checked={simFail} onChange={(e) => setSimFail(e.target.checked)} /> Make notifications fail</label>
-      {!key && <p className="text-sm text-amber-700">Enter the key to enable the buttons.</p>}
+      <label className="check"><input type="checkbox" checked={simFail} onChange={(e) => setSimFail(e.target.checked)} />Make notifications fail</label>
     </div>
-    <div className="grid items-start gap-5 lg:grid-cols-2">
-      <div className="space-y-4">{groups.map(([name, a, b]) => (
-        <section key={name} className="panel"><h2 className="mb-3 font-extrabold">{name}</h2>
-          <div className="grid gap-2 sm:grid-cols-2">{actions.slice(a, b).map(([label, fn]) => <button key={label} className="btn-soft" disabled={busy || !key} onClick={() => run(label, fn)}>{label}</button>)}</div>
-        </section>))}
-      </div>
-      <section className="min-w-0 rounded-2xl bg-[#1b1f3b] p-4 text-slate-100 lg:sticky lg:top-24">
-        <div className="mb-3 flex items-center justify-between"><h2 className="font-extrabold">{busy ? 'Running…' : 'Results'}</h2>
-          <button className="text-sm text-slate-300 underline" onClick={() => setLogs([])}>Clear</button></div>
-        <pre className="max-h-[60vh] min-h-[12rem] overflow-auto whitespace-pre-wrap break-words text-xs">{logs.join('\n\n') || 'Run a test to see its result here.'}</pre>
+    <div className="split">
+      <div className="stack">{groups.map(([name, a, b], i) => (
+        <section key={name} className="card lift" style={{ '--i': i }} onMouseMove={glow}><h2>{name}</h2>
+          <div className="buttons">{actions.slice(a, b).map(([label, fn]) => <button key={label} className="soft" disabled={busy || !key} onClick={() => run(label, fn)}>{label}</button>)}</div>
+        </section>))}</div>
+      <section className="card console">
+        <div className="row"><h2>{busy ? 'Running…' : 'Results'}</h2><button className="soft" onClick={() => setLogs([])}>Clear</button></div>
+        {busy && <div className="loader" />}
+        <div className="logs">{logs.map((l) => (
+          <details key={l.id} open className={l.ok ? 'ok' : 'bad'}><summary>{l.ok ? 'Done' : 'Failed'}: {l.title} <small>{l.time}</small></summary><pre>{l.body}</pre></details>))}
+          {!logs.length && <p className="empty">Run a test to see its result here.</p>}</div>
       </section>
     </div>
   </div>);
